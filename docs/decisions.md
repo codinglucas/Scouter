@@ -58,8 +58,9 @@ predict departures.
 consent); TheStatsAPI (allowed, but $50 a month and a request per player).
 **Why:** its terms allow storing and showing the data. A finished match never changes, so it is fetched once. Six
 leagues play about 60 matches a week, or about 120 requests with line-ups, against 700 on the free plan.
-**Cost:** the first fill needs about 2,700 requests for a full year. The queue takes the newest match of every
-league in turn, so leagues become usable together, after 8 matches per club.
+**Cost:** the first fill needs about 2,700 requests for a full year. Leagues are
+filled one after the other to 8 matches per club, Brazil first, so the first one is usable after two days of the free
+plan. Then all of them go further back together.
 
 ## ADR-019: Twelve rolling months, not "this season"
 
@@ -72,3 +73,12 @@ season starts, and always gives players a full year of minutes.
 League, Europa League and Club World Cup results.
 **Why:** a rating inside a league says nothing about another league. Few matches connect Brazil with Europe, so that
 gap is shrunk towards zero and is probably understated. Open data cannot test this step.
+
+## ADR-021: Ages from Wikidata, looked up by full name
+
+**Chosen:** search footballers by the full name in the box score. A person counts only when the match is
+unambiguous; the player's club decides between namesakes. Otherwise the age stays unknown.
+**Rejected:** Wikidata's squad lists. They are often years out of date: on the first real Brazilian matches they
+gave an age to 66 of 420 players. The provider's own profiles: see ADR-018 and `data-sources.md`.
+**Result:** 170 of 227 Brazilian regulars (75%) on 44 matches from November and December 2026. The matches were not
+checked by hand, so precision is unmeasured.

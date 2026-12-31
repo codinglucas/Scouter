@@ -94,8 +94,8 @@ npm run backtest                # optional: tests the advice against real transf
 npm run dev                     # http://localhost:5173
 ```
 
-The first fill of current players needs about 2,700 requests. The free plan (100 a day) shows each league once it
-has 8 matches per club; a paid month fills everything in one run with `--budget 3000`. After that, about 120
+The first fill of current players needs about 2,700 requests. The free plan (100 a day) fills one league at a
+time, about one every two days, and shows it once it has 8 matches per club; a paid month fills everything in one run with `--budget 3000`. After that, about 120
 requests a week keep it current.
 
 The model build takes about 40 seconds on a laptop, plus the download and about 3 minutes of Wikidata

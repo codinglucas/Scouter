@@ -1,9 +1,11 @@
-"""Birth dates, usual positions and club colours for current squads, from Wikidata (CC0)."""
+"""Birth dates, usual positions and club colours for current players, from Wikidata (CC0).
+
+Wikidata's squad lists are often years old, so players are looked up by their full names instead.
+"""
 
 from __future__ import annotations
 
 import datetime as dt
-from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -23,24 +25,26 @@ SELECT ?c ?n (GROUP_CONCAT(DISTINCT ?name; separator="|") AS ?names)
   { ?c rdfs:label ?name } UNION { ?c skos:altLabel ?name } FILTER(LANG(?name) IN ("en", "mul"))
   OPTIONAL { ?c wdt:P6364 ?k . ?k wdt:P465 ?hex }
 } GROUP BY ?c ?n"""
-SQUADS = """
-SELECT ?club ?p ?dob (GROUP_CONCAT(DISTINCT ?name; separator="|") AS ?names)
+NAMES = """
+SELECT ?name ?p ?dob (GROUP_CONCAT(DISTINCT ?club; separator="|") AS ?clubs)
   (GROUP_CONCAT(DISTINCT ?role; separator="|") AS ?roles) WHERE {
-  VALUES ?club { %s }
-  ?p p:P54 ?s ; wdt:P569 ?dob . ?s ps:P54 ?club . FILTER(?dob > "1980-01-01T00:00:00Z"^^xsd:dateTime)
-  OPTIONAL { ?s pq:P580 ?start } OPTIONAL { ?s pq:P582 ?end }
-  FILTER(!BOUND(?end) || ?end >= "%s"^^xsd:dateTime) FILTER NOT EXISTS { ?p wdt:P21 wd:Q6581072 }
-  FILTER(BOUND(?end) || ?start >= "2012-01-01T00:00:00Z"^^xsd:dateTime)
-  { ?p rdfs:label ?name } UNION { ?p skos:altLabel ?name } FILTER(LANG(?name) IN ("en", "mul"))
-  OPTIONAL { ?p wdt:P413 ?r . ?r rdfs:label ?role . FILTER(LANG(?role) = "en") }
-} GROUP BY ?club ?p ?dob"""
-FILLER = {"fc", "cf", "sc", "ac", "afc", "ec", "se", "cr", "ca", "club", "clube", "de", "do", "da", "futebol",
-          "regatas",
-          "esporte", "football", "calcio", "sv", "ssc", "as", "ss", "rc", "rcd", "ud", "cd", "sd"}  # fmt: skip
+  VALUES ?name { %s }
+  { ?p rdfs:label ?name } UNION { ?p skos:altLabel ?name }
+  ?p wdt:P106 wd:Q937857 ; wdt:P569 ?dob . FILTER(?dob > "1982-01-01T00:00:00Z"^^xsd:dateTime)
+  FILTER NOT EXISTS { ?p wdt:P21 wd:Q6581072 }
+  OPTIONAL { ?p wdt:P54 ?club } OPTIONAL { ?p wdt:P413 ?r . ?r rdfs:label ?role . FILTER(LANG(?role) = "en") }
+} GROUP BY ?name ?p ?dob"""
+LANGUAGES = ("en", "pt", "pt-br", "es", "mul", "fr")
+KEEP_DAYS = 90
+FILLER = {
+    "fc", "cf", "sc", "ac", "afc", "ec", "se", "cr", "ca", "fr", "fbpa", "club", "clube", "de", "do", "da", "e",
+    "futebol", "regatas", "esporte", "esportiva", "sociedade", "associacao", "foot", "ball", "football", "calcio",
+    "sv", "ssc", "as", "ss", "rc", "rcd", "ud", "cd", "sd",
+}  # fmt: skip
 
 
 def _core(name: str) -> str:
-    words = [w for w in plain(name).split() if w not in FILLER]
+    words = [w for w in plain(name.replace(".", "")).split() if w not in FILLER]
     return " ".join(words) or plain(name)
 
 
@@ -52,57 +56,30 @@ def pick_club(name: str, clubs: list[dict[str, Any]]) -> dict[str, Any] | None:
     return best[3] if best and best[0] >= 84 else None
 
 
-def same_person(short: str, full: str, names: list[str]) -> float:
-    """1 for an equal name, less for "Y. Fofana" against "Yahia Fofana", 0 when they cannot be the same."""
-    best = 0.0
-    for ours in {plain(short), plain(full)}:
-        words = ours.split()
-        for theirs in map(plain, names):
-            other = theirs.split()
-            if not words or not other:
-                continue
-            if ours == theirs:
-                return 1.0
-            if len(words[0]) == 1 and len(words) > 1:
-                if words[0] == other[0][0] and " ".join(words[1:]) in theirs:
-                    best = max(best, 0.9)
-            elif len(words) > 1 and len(other) > 1 and (set(words) <= set(other) or set(other) <= set(words)):
-                best = max(best, 0.88)
-            elif len(words) > 1 and words[-1] == other[-1]:
-                best = max(best, 0.85 * fuzz.token_sort_ratio(ours, theirs) / 100)
-    return best
+def pick_person(
+    short: str, full: str, club: str | None, known: dict[str, list[dict[str, Any]]]
+) -> dict[str, Any] | None:
+    """The one footballer who can be meant, or None: no age is better than a namesake's age."""
+    by_full = {p["qid"]: p for p in known.get(full, [])}
+    by_short = {p["qid"]: p for p in known.get(short, [])}
+    both = by_full | by_short
+    at_club = [p for p in both.values() if club and club in p["clubs"]]
+    options = [at_club, [by_full[q] for q in by_full.keys() & by_short.keys()] if full != short else []]
+    if len(plain(full).split()) >= 2:
+        options.append(list(by_full.values()))
+    for found in options:
+        if found:
+            return found[0] if len(found) == 1 else None
+    return None
 
 
-def match_people(squad: list[tuple[int, str, str]], people: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
-    """Link a club's players to Wikidata. Two equally good candidates mean no link rather than a guess."""
-    pairs = sorted(
-        ((same_person(short, full, p["names"]), player, p["qid"], p) for player, short, full in squad for p in people),
-        key=lambda x: (-x[0], x[1], x[2]),
-    )
-    tied: dict[tuple[float, int], set[str]] = defaultdict(set)
-    for score, player, qid, _ in pairs:
-        tied[(score, player)].add(qid)
-    out: dict[int, dict[str, Any]] = {}
-    taken: set[str] = set()
-    for score, player, qid, person in pairs:
-        if score < 0.7:
-            break
-        if player in out or qid in taken or len(tied[(score, player)] - taken) > 1:
-            continue
-        out[player] = person
-        taken.add(qid)
-    return out
-
-
-def fetch(clubs: list[dict[str, Any]], path: Path, today: dt.date) -> dict[str, Any]:
-    """Wikidata squads for our clubs ({id, name, league}), kept for 30 days."""
-    known = orjson.loads(path.read_bytes()) if path.exists() else None
-    ids = {str(c["id"]) for c in clubs}
-    if known and ids <= set(known["asked"]) and (today - dt.date.fromisoformat(known["at"])).days < 30:
-        return dict(known)
-    out: dict[str, Any] = {"at": today.isoformat(), "asked": sorted(ids), "clubs": {}, "people": {}}
+def fetch(clubs: list[dict[str, Any]], players: list[tuple[str, str]], path: Path, today: dt.date) -> dict[str, Any]:
+    """Wikidata entries for our clubs ({id, name, league}) and player names; only new ones are looked up."""
+    known = orjson.loads(path.read_bytes()) if path.exists() else {}
+    if "names" not in known or (today - dt.date.fromisoformat(known["at"])).days > KEEP_DAYS:
+        known = {"at": today.isoformat(), "clubs": {}, "names": {}}
     with httpx.Client(headers={"User-Agent": UA}, timeout=120) as http:
-        for league in sorted({c["league"] for c in clubs}):
+        for league in sorted({c["league"] for c in clubs if str(c["id"]) not in known["clubs"]}):
             rows = sparql(CLUBS % COUNTRY[league], http)
             options = [
                 {"qid": r["c"].rsplit("/", 1)[1], "fame": int(r["n"]), "names": r["names"].split("|"),
@@ -110,15 +87,20 @@ def fetch(clubs: list[dict[str, Any]], path: Path, today: dt.date) -> dict[str, 
                 for r in rows
             ]  # fmt: skip
             for club in (c for c in clubs if c["league"] == league):
-                if hit := pick_club(club["name"], options):
-                    out["clubs"][str(club["id"])] = {"qid": hit["qid"], "colours": hit["colours"]}
-        since = f"{today - dt.timedelta(days=400)}T00:00:00Z"
-        for group in batches(sorted({c["qid"] for c in out["clubs"].values()}), 12):
-            for r in sparql(SQUADS % (" ".join(f"wd:{q}" for q in group), since), http):
-                out["people"].setdefault(r["club"].rsplit("/", 1)[1], []).append(
-                    {"qid": r["p"].rsplit("/", 1)[1], "born": r["dob"][:10], "names": r["names"].split("|"),
-                     "roles": [x for x in r.get("roles", "").split("|") if x]}
-                )  # fmt: skip
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(orjson.dumps(out))
-    return out
+                hit = pick_club(club["name"], options)
+                known["clubs"][str(club["id"])] = {"qid": hit["qid"], "colours": hit["colours"]} if hit else {}
+        new = sorted({n for pair in players for n in pair if n} - set(known["names"]))
+        for group in batches(new, 120):
+            values = " ".join(f"{orjson.dumps(n).decode()}@{lang}" for n in group for lang in LANGUAGES)
+            found: dict[str, dict[str, Any]] = {n: {} for n in group}
+            for r in sparql(NAMES % values, http):
+                qid = r["p"].rsplit("/", 1)[1]
+                found[r["name"]][qid] = {
+                    "qid": qid, "born": r["dob"][:10], "roles": [x for x in r["roles"].split("|") if x],
+                    "clubs": [c.rsplit("/", 1)[1] for c in r["clubs"].split("|") if c],
+                }  # fmt: skip
+            known["names"] |= {n: list(people.values()) for n, people in found.items()}
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(orjson.dumps(known))
+    path.write_bytes(orjson.dumps(known))
+    return dict(known)

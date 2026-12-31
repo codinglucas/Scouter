@@ -167,8 +167,8 @@ def test_a_bad_key_is_explained() -> None:
 def test_dataset_from_live_matches(tmp_path: Path, model: dict[str, Any]) -> None:
     store = Store(tmp_path)
     sync(client(Provider()), store, NOW, log=lambda _: None)
-    born = {"qid": "Q1", "born": "2000-06-30", "names": ["First10 Last100"], "roles": []}
-    wiki = {"clubs": {"100": {"qid": "Q9", "colours": ["#ff0000"]}}, "people": {"Q9": [born]}}
+    born = {"qid": "Q1", "born": "2000-06-30", "clubs": ["Q9"], "roles": []}
+    wiki = {"clubs": {"100": {"qid": "Q9", "colours": ["#ff0000"]}}, "names": {"First10 Last100": [born]}}
     data = live.build(store, model, NOW, wiki, log=lambda _: None)
     assert data is not None
     assert [x["id"] for x in data["leagues"]] == ["BRA", "ENG"]
@@ -176,7 +176,7 @@ def test_dataset_from_live_matches(tmp_path: Path, model: dict[str, Any]) -> Non
     by_id = {p["id"]: p for p in data["players"]}
     striker, keeper, left_back = by_id[10010], by_id[10000], by_id[10001]
     assert (striker["position"], keeper["position"], left_back["position"]) == ("ST", "GK", "LB")
-    assert striker["name"] == "F. Last100" and striker["age"] == 26.5
+    assert striker["name"] == "First10 Last100" and striker["age"] == 26.5
     assert striker["rating"] > by_id[10510]["rating"]  # more shots and goals than the last club's striker
     assert keeper["sd"] > 0 and keeper["rating"] > by_id[10500]["rating"]  # concedes less than expected
     assert "stats" in striker and striker["stats"] == []  # raw statistics are not handed out
@@ -185,7 +185,7 @@ def test_dataset_from_live_matches(tmp_path: Path, model: dict[str, Any]) -> Non
 def test_no_dataset_before_there_are_enough_matches(tmp_path: Path, model: dict[str, Any]) -> None:
     store = Store(tmp_path)
     sync(client(Provider(), budget=30), store, NOW, log=lambda _: None)
-    assert live.build(store, model, NOW, {"clubs": {}, "people": {}}, log=lambda _: None) is None
+    assert live.build(store, model, NOW, {"clubs": {}, "names": {}}, log=lambda _: None) is None
 
 
 @pytest.mark.parametrize(
@@ -211,24 +211,33 @@ def test_an_incomplete_lineup_gives_no_positions() -> None:
 
 
 def test_people_are_linked_only_when_it_is_clear() -> None:
-    def person(qid: str, *names: str) -> dict[str, Any]:
-        return {"qid": qid, "names": list(names)}
+    def person(qid: str, *clubs: str) -> dict[str, Any]:
+        return {"qid": qid, "clubs": list(clubs)}
 
-    squad = [
-        (1, "Pedro", "Pedro"),
-        (2, "G. Varela", "G. Varela"),
-        (3, "J. Silva", "J. Silva"),
-        (4, "Ze Ninguem", "Ze Ninguem"),
-    ]
-    known = [person("Q1", "Pedro Guilherme", "Pedro"), person("Q2", "Guillermo Varela"), person("Q3", "João Silva"),
-             person("Q4", "José Silva")]  # fmt: skip
-    assert {k: v["qid"] for k, v in people.match_people(squad, known).items()} == {1: "Q1", 2: "Q2"}
+    known = {
+        "Pedro": [person("Q1", "Q100"), person("Q2")], "João da Silva": [person("Q3"), person("Q4")],
+        "Lucas Piton Crivellaro": [person("Q5")], "Lucas Piton": [person("Q5"), person("Q6")],
+        "Zé": [person("Q7")],
+    }  # fmt: skip
+
+    def qid(short: str, full: str, club: str | None = "Q100") -> str | None:
+        return (people.pick_person(short, full, club, known) or {}).get("qid")
+
+    assert qid("Pedro", "Pedro") == "Q1"  # two Pedros, one of them at this club
+    assert qid("Pedro", "Pedro", None) is None
+    assert qid("João", "João da Silva") is None  # two people with the same full name
+    assert qid("Lucas Piton", "Lucas Piton Crivellaro") == "Q5"
+    assert qid("Zé", "Zé") is None  # a nickname alone is not enough
+    assert qid("Nobody", "Nobody Known") is None
 
 
 def test_club_names_survive_abbreviations() -> None:
     clubs = [{"qid": q, "fame": f, "names": n} for q, f, n in [
         ("Q1", 60, ["Clube Atlético Mineiro", "Atlético-MG"]), ("Q2", 50, ["CR Vasco da Gama"]),
-        ("Q3", 20, ["Vasco SC"])]]  # fmt: skip
+        ("Q3", 20, ["Vasco SC"]), ("Q4", 23, ["Botafogo Futebol Clube", "Botafogo-PB"]),
+        ("Q5", 62, ["Botafogo F.R.", "Botafogo de Futebol e Regatas"]), ("Q6", 126, ["Coritiba F.C."])]]  # fmt: skip
     assert (people.pick_club("Atletico-MG", clubs) or {})["qid"] == "Q1"
     assert (people.pick_club("Vasco DA Gama", clubs) or {})["qid"] == "Q2"
+    assert (people.pick_club("Botafogo", clubs) or {})["qid"] == "Q5"  # the better known namesake
+    assert (people.pick_club("Coritiba", clubs) or {})["qid"] == "Q6"
     assert people.pick_club("Unknown Town", clubs) is None

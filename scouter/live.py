@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import os
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -23,12 +24,11 @@ import orjson
 import polars as pl
 
 from scouter import people
-from scouter.highlightly import BRIDGES, LEAGUES, Client, Store, played, sync
+from scouter.highlightly import BRIDGES, LEAGUES, MIN_MATCHES, Client, Store, played, sync
 from scouter.profiles import GROUP, POSITIONS
 from scouter.ratings import BASIC, CLUB_EFFECT, K, standardise
 
 STYLE = ["passes", "key_passes", "shots", "dribbles", "duels", "tackling", "interceptions"]
-MIN_MATCHES = 8  # per club: below this a league is not shown yet
 SOURCE = {
     "name": "Highlightly football API", "licence": "Highlightly terms, section 6.1", "url": "https://highlightly.net",
     "licence_url": "https://highlightly.net/terms/", "credit": "Changes: aggregated and modelled by Scouter.",
@@ -139,10 +139,9 @@ def strengths(
     return {c: float(beta[ci[c]]) + offset[league_of[c]] for c in clubs}, offset
 
 
-def _short(name: str, full: str) -> str:
-    """ "Yahia Fofana" becomes "Y. Fofana", like the built-in data; single names stay as they are."""
-    words = name.split()
-    return name if len(words) < 2 or len(words[0].rstrip(".")) == 1 else f"{words[0][0]}. {' '.join(words[1:])}"
+def _club(name: str) -> str:
+    """The provider writes "Vasco DA Gama"."""
+    return re.sub(r"\b(DA|DE|DO)\b", lambda m: m[0].lower(), name)
 
 
 def rate_live(
@@ -154,11 +153,12 @@ def rate_live(
     weights = np.array([basic["weights"][g] for g in group])
     rating = (standardise(season, BASIC, league) * weights).sum(axis=1)
     keeper = group == "GK"
-    saved = (season["xgot_faced"] - season["conceded"]).to_numpy() / minutes * 90
+    known = season["saved_minutes"].to_numpy().astype(float)
+    saved = season["saved"].to_numpy() / np.maximum(known, 1) * 90
     for code in np.unique(league):
-        i = keeper & (league == code) & np.isfinite(saved)
+        i = keeper & (league == code) & (known > 0)
         if i.any():
-            rating[i] = (saved[i] - np.average(saved[i], weights=minutes[i])) * minutes[i] / (minutes[i] + K["keeping"])
+            rating[i] = (saved[i] - np.average(saved[i], weights=known[i])) * known[i] / (known[i] + K["keeping"])
     inside = np.array([strength[t] - offset[c] for t, c in zip(season["team"], league, strict=True)])
     for g in np.unique(group):
         i = (group == g) & (minutes >= 300)
@@ -185,24 +185,27 @@ def build(store: Store, model: dict[str, Any], now: dt.datetime, wiki: dict[str,
     club_league = {club: code for code, c in cover.items() for club in c["clubs"]}
     sums = [*BASIC, "duels", "conceded", "xg", "xa"]
     season = (
-        table.sort("date").group_by("id", maintain_order=True)
+        table.sort("date")
+        # Shot quality is missing in some matches; those do not count for the keeper. Conceding nothing without
+        # a value means no shot on target was faced.
+        .with_columns(saved=pl.when(pl.col("xgot_faced").is_null() & (pl.col("conceded") == 0)).then(0.0)
+                      .otherwise(pl.col("xgot_faced") - pl.col("conceded")))
+        .group_by("id", maintain_order=True)
         .agg(pl.col("name", "full", "team").last(), pl.col("role").drop_nulls().mode().first(),
              pl.col("minutes").sum(), pl.col("started").sum(), pl.col(sums).sum(),
-             # A keeper's shot quality counts only when every match has it.
-             xgot_faced=pl.when(pl.col("xgot_faced").is_null().any()).then(None).otherwise(pl.col("xgot_faced").sum()))
+             saved=pl.col("saved").sum(), saved_minutes=pl.col("minutes").filter(pl.col("saved").is_not_null()).sum())
         .filter(pl.col("team").is_in(list(club_name)) & (pl.col("minutes") >= 90))
         .with_columns(league=pl.col("team").replace_strict(club_league, return_dtype=pl.String))
     )  # fmt: skip
+    names_of = list(season.select("name", "full").iter_rows())
     if wiki is None:
         clubs = [{"id": c, "name": n, "league": club_league[c]} for c, n in sorted(club_name.items())]
-        wiki = people.fetch(clubs, store.root / "wikidata.json", now.date())
+        wiki = people.fetch(clubs, names_of, store.root / "wikidata.json", now.date())
     person: dict[int, dict[str, Any]] = {}
-    for (team,), squad in season.group_by("team"):
-        club = wiki["clubs"].get(str(team))
-        if club:
-            person |= people.match_people(
-                list(squad.select("id", "name", "full").iter_rows()), wiki["people"].get(club["qid"], [])
-            )
+    for player, team, name, full in season.select("id", "team", "name", "full").iter_rows():
+        hit = people.pick_person(name, full, wiki["clubs"].get(str(team), {}).get("qid"), wiki["names"])
+        if hit:
+            person[player] = hit
 
     shares: list[dict[str, float]] = []
     for player, role in season.select("id", "role").iter_rows():
@@ -219,14 +222,14 @@ def build(store: Store, model: dict[str, Any], now: dt.datetime, wiki: dict[str,
     season = season.with_columns(group=pl.Series([GROUP[p] for p in main]), tackling=pl.col("tackles"))
     rating = rate_live(season, model["basic"], strength, offset)
     style = standardise(season, STYLE, season["league"].to_numpy())
-    rated = (season["group"] != "GK") | season["xgot_faced"].is_not_null()
+    rated = (season["group"] != "GK") | (season["saved_minutes"] > 0)
 
     players = []
     for i, p in enumerate(season.iter_rows(named=True)):
         born = person.get(p["id"], {}).get("born")
         age = round((now.date() - dt.date.fromisoformat(born)).days / 365.25, 1) if born else None
         players.append({
-            "id": p["id"], "name": _short(p["name"], p["full"]), "full": p["full"], "age": age, "foot": None,
+            "id": p["id"], "name": p["name"], "full": p["full"], "age": age, "foot": None,
             "height": None, "from": None, "team": p["team"], "minutes": round(p["minutes"]), "starts": p["started"],
             "position": main[i], "group": p["group"], "at": {k: round(v, 2) for k, v in shares[i].items() if v >= 0.1},
             "rating": round(float(rating[i]), 4) if rated[i] else 0,
@@ -246,7 +249,7 @@ def build(store: Store, model: dict[str, Any], now: dt.datetime, wiki: dict[str,
             for c in names if c in cover
         ],
         "clubs": [
-            {"id": c, "name": n, "city": "", "league": club_league[c], "strength": round(strength[c], 3),
+            {"id": c, "name": _club(n), "city": "", "league": club_league[c], "strength": round(strength[c], 3),
              "colours": wiki["clubs"].get(str(c), {}).get("colours", [])}
             for c, n in sorted(club_name.items(), key=lambda x: x[1])
         ],

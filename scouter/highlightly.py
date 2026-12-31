@@ -28,6 +28,7 @@ BASE = "https://soccer.highlightly.net"
 FINISHED = {"Finished", "Finished after penalties", "Finished after extra time"}
 OFF = {"Postponed", "Cancelled", "Abandoned", "Awarded", "To be announced"}
 WINDOW_DAYS = 365
+MIN_MATCHES = 8  # per club: below this a league is not shown yet
 LINEUPS_PER_TEAM = 8  # enough to know where a regular plays
 LIST_MAX_AGE_DAYS = 30  # full fixture lists; in between, only dates with due matches are refreshed
 STATS = {
@@ -95,12 +96,15 @@ class Client:
             self.sleep(5 * (attempt + 1))
         raise RuntimeError(f"Highlightly answered HTTP {response.status_code} for {path}")
 
-    def pages(self, path: str, **params: Any) -> list[dict[str, Any]]:
+    def pages(self, path: str, since: str = "", **params: Any) -> list[dict[str, Any]]:
+        """All pages; a list sorted newest first stops at `since`."""
         rows: list[dict[str, Any]] = []
         while True:
             page = self.get(path, limit=100, offset=len(rows), **params) or {}
             rows += page.get("data", [])
             if not page.get("data") or len(rows) >= page["pagination"]["totalCount"]:
+                return rows
+            if since and rows[0]["date"] > rows[-1]["date"] and rows[-1]["date"][:10] < since:
                 return rows
 
 
@@ -164,30 +168,30 @@ class Store:
         return rows
 
 
-def _find_leagues(client: Client, store: Store, now: dt.datetime) -> dict[str, Any]:
+def _find_league(client: Client, store: Store, league: League, now: dt.datetime) -> dict[str, Any]:
     known = store.leagues()
-    if known and now - dt.datetime.fromisoformat(known["at"]) < dt.timedelta(days=7):
-        return known
-    found: dict[str, Any] = {"at": now.isoformat()}
-    for league in LEAGUES + BRIDGES:
-        query = {"countryName": league.country} if league.country else {"leagueName": league.aliases[0]}
-        rows = client.pages("/leagues", **query)
-        hits = [r for r in rows if plain(r["name"]) in league.aliases]
-        hits.sort(key=lambda r: league.aliases.index(plain(r["name"])))
-        if hits:
-            found[league.code] = {"id": hits[0]["id"], "seasons": sorted(s["season"] for s in hits[0]["seasons"])}
-        elif league in LEAGUES:
-            names = ", ".join(r["name"] for r in rows[:20])
-            raise RuntimeError(f"{league.name} not found in {league.country}. The provider lists: {names}")
-    _save(store.root / "leagues.json", found)
-    return found
+    entry: dict[str, Any] | None = known.get(league.code)
+    if entry and now - dt.datetime.fromisoformat(entry["at"]) < dt.timedelta(days=7):
+        return entry
+    query = {"countryName": league.country} if league.country else {"leagueName": league.aliases[0]}
+    rows = client.pages("/leagues", **query)
+    hits = [r for r in rows if plain(r["name"]) in league.aliases]
+    hits.sort(key=lambda r: league.aliases.index(plain(r["name"])))
+    if not hits and league in LEAGUES:
+        names = ", ".join(r["name"] for r in rows[:20])
+        raise RuntimeError(f"{league.name} not found in {league.country}. The provider lists: {names}")
+    seasons = sorted(s["season"] for s in hits[0]["seasons"]) if hits else []  # a missing cup is remembered too
+    entry = {"at": now.isoformat(), "id": hits[0]["id"] if hits else None, "seasons": seasons}
+    _save(store.root / "leagues.json", known | {league.code: entry})
+    return entry
 
 
 def _refresh_list(client: Client, store: Store, code: str, league: int, season: int, now: dt.datetime) -> None:
     path = store.root / "matches" / f"{code}_{season}.json"
     known = _load(path)
     if not known or now - dt.datetime.fromisoformat(known["at"]) > dt.timedelta(days=LIST_MAX_AGE_DAYS):
-        rows = [_match(r) for r in client.pages("/matches", leagueId=league, season=season)]
+        since = (now - dt.timedelta(days=WINDOW_DAYS if code in {x.code for x in LEAGUES} else 730)).date().isoformat()
+        rows = [_match(r) for r in client.pages("/matches", since, leagueId=league, season=season)]
         _save(path, {"season": season, "at": now.isoformat(), "matches": rows})
         return
     due = sorted(
@@ -214,39 +218,55 @@ def played(store: Store, code: str, now: dt.datetime) -> list[dict[str, Any]]:
     return sorted(rows, key=lambda m: (m["date"], m["id"]), reverse=True)
 
 
-def _wanted(store: Store, now: dt.datetime) -> list[tuple[str, dict[str, Any]]]:
-    """What to fetch next: newest matches first, every league in turn, so coverage grows evenly."""
-    queue: list[tuple[int, int, str, dict[str, Any]]] = []
-    for order, league in enumerate(LEAGUES):
-        seen: Counter[int] = Counter()
-        for i, match in enumerate(played(store, league.code, now)):
-            recent = now - _when(match) < dt.timedelta(days=3)
-            box = store.box(match["id"])
-            if box is None or (not box and recent):
-                queue.append((i, order, "box", match))
-            if min(seen[match["home"]], seen[match["away"]]) < LINEUPS_PER_TEAM:
-                if store.lineup(match["id"]) is None:
-                    queue.append((i, order, "lineup", match))
-                seen.update((match["home"], match["away"]))
-    return [(kind, match) for _, _, kind, match in sorted(queue, key=lambda q: q[:3])]
+def _wanted(store: Store, code: str, now: dt.datetime) -> list[tuple[int, str, int]]:
+    """Missing requests of a league as (how many matches back, kind, match), newest first."""
+    queue: list[tuple[int, str, int]] = []
+    seen: Counter[int] = Counter()
+    for i, match in enumerate(played(store, code, now)):
+        recent = now - _when(match) < dt.timedelta(days=3)
+        box = store.box(match["id"])
+        if box is None or (not box and recent):
+            queue.append((i, "box", match["id"]))
+        if min(seen[match["home"]], seen[match["away"]]) < LINEUPS_PER_TEAM:
+            if store.lineup(match["id"]) is None:
+                queue.append((i, "lineup", match["id"]))
+            seen.update((match["home"], match["away"]))
+    return queue
+
+
+def _first_fill(store: Store, code: str, now: dt.datetime) -> int:
+    """How many matches back a league must go before it can be shown; a little spare for uneven fixtures."""
+    clubs = {m["home"] for m in played(store, code, now)[:100]}
+    return round(MIN_MATCHES * len(clubs) * 0.55)
+
+
+def _fetch(client: Client, store: Store, kind: str, match: int) -> None:
+    if kind == "box":
+        _save(store.root / "box" / f"{match}.json", _box(client.get(f"/box-score/{match}")))
+    else:
+        _save(store.root / "lineup" / f"{match}.json", _lineup(client.get(f"/lineups/{match}")))
 
 
 def sync(client: Client, store: Store, now: dt.datetime, log: Callable[[str], None] = print) -> bool:
-    """Fetch what is missing. True when nothing is left to do, False when the budget ran out first."""
+    """Fetch what is missing. True when nothing is left to do, False when the budget ran out first.
+
+    Leagues are made usable one after the other; then all of them go further back together.
+    """
     try:
-        leagues = _find_leagues(client, store, now)
         for league in LEAGUES + BRIDGES:
-            if league.code not in leagues:
-                continue
-            for season in leagues[league.code]["seasons"][-2:]:
-                _refresh_list(client, store, league.code, leagues[league.code]["id"], season, now)
-        queue = _wanted(store, now)
-        log(f"{len(queue)} requests needed to be complete")
-        for kind, match in queue:
-            if kind == "box":
-                _save(store.root / "box" / f"{match['id']}.json", _box(client.get(f"/box-score/{match['id']}")))
-            else:
-                _save(store.root / "lineup" / f"{match['id']}.json", _lineup(client.get(f"/lineups/{match['id']}")))
+            entry = _find_league(client, store, league, now)
+            for season in reversed(entry["seasons"][-2:]):
+                _refresh_list(client, store, league.code, entry["id"], season, now)
+            if league in LEAGUES:
+                enough = _first_fill(store, league.code, now)
+                for back, kind, match in _wanted(store, league.code, now):
+                    if back < enough:
+                        _fetch(client, store, kind, match)
+        rest = [(back, order, kind, match) for order, league in enumerate(LEAGUES)
+                for back, kind, match in _wanted(store, league.code, now)]  # fmt: skip
+        log(f"{len(rest)} requests needed to complete twelve months")
+        for _, _, kind, match in sorted(rest):
+            _fetch(client, store, kind, match)
     except BudgetSpent:
         log(f"daily budget used ({client.used} requests); the next run continues from here")
         return False
