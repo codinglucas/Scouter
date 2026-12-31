@@ -109,3 +109,23 @@ describe('needs and sales', () => {
     expect(gk.reasons.join()).not.toContain('rates above')
   })
 })
+
+describe('a season that has only just started', () => {
+  const short = (minutes: number) => {
+    const pool = world()
+    return new Pool({ ...pool.data, players: pool.data.players.map((p, i) => ({ ...p, minutes: i % 11 === 10 && p.team === 2 ? 90 : minutes })) })
+  }
+  it('still suggests players after four matches', () => {
+    const pool = short(360)
+    const picks = recommend(pool, pool.team(1), '4-3-3', 'CB', 'balanced')
+    expect(picks.length).toBeGreaterThan(0)
+    expect(needs(pool, pool.team(1), '4-3-3').flatMap((n) => n.reasons).join()).toContain('No backup with 120+ minutes')
+  })
+  it('still leaves out players who hardly played', () => {
+    const pool = short(360)
+    expect(recommend(pool, pool.team(1), '4-3-3', 'ST', 'balanced').some((p) => p.player.team === 2)).toBe(false)
+  })
+  it('keeps the full limits over a normal season', () => {
+    expect(short(2500).limit('A', 900)).toBe(900)
+  })
+})

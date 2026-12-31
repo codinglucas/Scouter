@@ -6,7 +6,7 @@ import {
   type Filters, type Pick, type Plan, type Player, type Pool, type Pos, type Team,
 } from '../engine.ts'
 import { Fingerprint, Meter, Pitch, Segmented } from '../parts.tsx'
-import { day } from '../format.ts'
+import { day, earlyMatches } from '../format.ts'
 import { useStore } from '../store.tsx'
 
 type Tab = 'overview' | 'sign' | 'sell' | 'squad'
@@ -43,7 +43,7 @@ export default function TeamPage() {
   return (
     <div className="team" style={{ '--accent': accent(team.colours) } as CSSProperties}>
       <aside>
-        <p className="crumb">{league?.name}{pool.data.own ? '' : `, ${pool.data.updated ? `updated ${day(pool.data.updated)}` : pool.data.season}`}</p>
+        <p className="crumb">{league?.name}{earlyMatches(league) ? `, only ${earlyMatches(league)} matches so far` : ''}{pool.data.own ? '' : `, ${pool.data.updated ? `updated ${day(pool.data.updated)}` : pool.data.season}`}</p>
         <h1 className={team.name.length > 16 ? 'long' : ''}>{team.name}</h1>
         {team.squad.length > 0 && (
           <Fingerprint
@@ -143,6 +143,7 @@ function Sign({ pool, team, formation, pos, setPos, focus, setFocus }: {
     return pos ? recommend(pool, team, formation, pos, plan, filters) : recommendAnywhere(pool, team, formation, plan, filters)
   }, [pool, team, formation, pos, plan, age, from, reach])
   const slots = [...new Set(FORMATIONS[formation].map((s) => s.pos))]
+  const early = earlyMatches(pool.data.leagues.find((l) => l.id === team.league))
   const unrated = pos === 'GK' && !pool.data.players.some((p) => p.group === 'GK' && p.sd)
 
   return (
@@ -168,7 +169,8 @@ function Sign({ pool, team, formation, pos, setPos, focus, setFocus }: {
           </label>
         )}
       </div>
-      {unrated ? <p className="empty">Goalkeepers are not rated here, because these stats do not describe goalkeeping.</p>
+      {early && !unrated && <p className="early">Early ratings, from {early} matches per club. Expect changes as more matches come in.</p>}
+      {unrated ? <p className="empty">{early ? 'Goalkeepers are rated once there are 8 matches per club.' : 'Goalkeepers are not rated here, because these stats do not describe goalkeeping.'}</p>
         : !picks.length ? <p className="empty">Nobody matches. Try another age, league or position{reach && !pool.data.own ? ', or turn off “Realistic only”' : ''}.</p> : (
           <ol className="picks">
             {picks.slice(0, limit).map((p) => (

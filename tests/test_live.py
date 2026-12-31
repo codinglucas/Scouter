@@ -184,8 +184,18 @@ def test_dataset_from_live_matches(tmp_path: Path, model: dict[str, Any]) -> Non
 
 def test_no_dataset_before_there_are_enough_matches(tmp_path: Path, model: dict[str, Any]) -> None:
     store = Store(tmp_path)
-    sync(client(Provider(), budget=30), store, NOW, log=lambda _: None)
+    sync(client(Provider(), budget=12), store, NOW, log=lambda _: None)
     assert live.build(store, model, NOW, {"clubs": {}, "names": {}}, log=lambda _: None) is None
+
+
+def test_early_leagues_are_shown_without_goalkeeper_ratings(tmp_path: Path, model: dict[str, Any]) -> None:
+    store = Store(tmp_path)
+    sync(client(Provider(), budget=30), store, NOW, log=lambda _: None)
+    data = live.build(store, model, NOW, {"clubs": {}, "names": {}}, log=lambda _: None)
+    assert data is not None
+    assert [4 <= x["matches"] < 8 for x in data["leagues"]] == [True]
+    assert {p["sd"] for p in data["players"] if p["group"] == "GK"} == {0}
+    assert all(p["sd"] for p in data["players"] if p["group"] != "GK")
 
 
 @pytest.mark.parametrize(

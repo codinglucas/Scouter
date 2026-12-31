@@ -87,3 +87,19 @@ pipeline in the provider's format. Correlation with the full rating, for players
 This is the season the model was trained on, so it checks that the pipeline is wired correctly and shows how much
 detail is lost. It is not a new accuracy result. Positions were taken from the full model, because the open data has
 no line-up rows. The accuracy on current seasons has not been measured yet.
+
+## 5. How many matches are enough?
+
+2017/18 again, through the live pipeline: ratings from the first *n* matches per club against ratings of the same
+players from all their other matches.
+
+| Matches per club | Correlation with unseen matches | Goalkeepers only |
+|---|---|---|
+| 4 | 0.50 | 0.08 |
+| 8 | 0.57 | 0.24 |
+| 12 | 0.65 | 0.38 |
+| 19 | 0.64 | 0.30 |
+
+Early ratings are weaker but not overconfident: after 4 matches, pairs where Scouter gave the better player about
+74% ended up right 81% of the time, and pairs at about 83% were right 82% of the time. The same limits as in section 4
+apply: these leagues trained the model, and positions came from the full model.

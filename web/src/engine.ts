@@ -31,7 +31,7 @@ export interface Player {
   assists: number
 }
 export interface Club { id: number; name: string; city: string; league: string; strength: number; colours: string[] }
-export interface League { id: string; name: string; strength: number }
+export interface League { id: string; name: string; strength: number; matches?: number } // matches per club, live data only
 export interface Dataset {
   season: string
   own: boolean // loaded from the user's file
@@ -139,13 +139,20 @@ export class Pool {
   readonly player: Map<number, Player>
   private regular = new Map<string, Player[]>()
   private groups = new Map<Group, Player[]>()
+  private length = new Map<string, number>() // share of a full season's limits that applies in each league
 
   constructor(data: Dataset) {
     this.data = data
     this.club = new Map(data.clubs.map((c) => [c.id, c]))
     this.player = new Map(data.players.map((p) => [p.id, p]))
+    const most = new Map<string, number>()
     for (const p of data.players) {
-      if (p.minutes < 600) continue
+      const league = this.club.get(p.team)?.league ?? ''
+      most.set(league, Math.max(most.get(league) ?? 0, p.minutes))
+    }
+    for (const [league, minutes] of most) this.length.set(league, Math.min(1, minutes / 1800))
+    for (const p of data.players) {
+      if (!this.played(p, 600)) continue
       const all = this.groups.get(p.group) ?? []
       all.push(p)
       this.groups.set(p.group, all)
@@ -155,11 +162,14 @@ export class Pool {
       this.regular.set(key, list)
     }
   }
+  /** A full-season minutes limit, lowered while less than about 20 matches of the league are loaded. */
+  limit = (league: string, minutes: number) => Math.round((minutes * (this.length.get(league) ?? 1)) / 10) * 10
+  played = (p: Player, minutes: number) => p.minutes >= this.limit(this.club.get(p.team)?.league ?? '', minutes)
   inGroup = (g: Group) => this.groups.get(g) ?? []
   /** Players with real minutes in this league and position; all leagues if the league is unknown. */
   regulars(league: string, g: Group) {
-    const list = (this.regular.get(`${league}|${g}`) ?? []).filter((p) => p.minutes >= 1200)
-    return list.length >= 5 ? list : this.inGroup(g).filter((p) => p.minutes >= 1200)
+    const list = (this.regular.get(`${league}|${g}`) ?? []).filter((p) => this.played(p, 1200))
+    return list.length >= 5 ? list : this.inGroup(g).filter((p) => this.played(p, 1200))
   }
   /** Share of a league's regulars in the position that this rating beats. */
   standing(rating: number, league: string, g: Group) {
@@ -233,10 +243,10 @@ export function needs(pool: Pool, team: Team, formation: string): Need[] {
       const weakest = starters.reduce((a, b) => (b.rating < a.rating ? b : a))
       const rated = weakest.sd > 0
       const standing = rated ? pool.standing(weakest.rating, team.league, GROUP[pos]) : 0.5
-      const cover = backups.filter((p) => p.minutes >= 600).length
+      const cover = backups.filter((p) => pool.played(p, 600)).length
       const old = weakest.age !== null && weakest.age >= 31
       if (standing < 0.4) reasons.push(`${weakest.name} rates above only ${pct(standing)} of league regulars there`)
-      if (!cover) reasons.push('No backup with 600+ minutes')
+      if (!cover) reasons.push(`No backup with ${pool.limit(team.league, 600)}+ minutes`)
       if (old) reasons.push(`${weakest.name} is ${Math.floor(weakest.age!)}`)
       if (!plays(weakest, pos)) reasons.push(`${weakest.name} is not a natural ${POS_NAME[pos]}`)
       const score = 0.6 * (1 - standing) + 0.15 * (cover ? 0 : 1) + 0.15 * (old ? 1 : 0) + 0.1 * (plays(weakest, pos) ? 0 : 1)
@@ -285,7 +295,7 @@ export function recommend(pool: Pool, team: Team, formation: string, pos: Pos, p
   const [wBetter, wTeam, wLeague, wAge] = WEIGHTS[plan]
   const picks: Pick[] = []
   for (const player of pool.data.players) {
-    if (mine.has(player.id) || !player.sd || !plays(player, pos) || player.minutes < (filters.minMinutes ?? 900)) continue
+    if (mine.has(player.id) || !player.sd || !plays(player, pos) || !pool.played(player, filters.minMinutes ?? 900)) continue
     if (filters.maxAge && (player.age === null || player.age >= filters.maxAge + 1)) continue
     const club = pool.club.get(player.team)!
     if (filters.league && club.league !== filters.league) continue
@@ -374,13 +384,13 @@ export function sales(pool: Pool, team: Team, formation: string): Sale[] {
   const starting = new Set(filled.flatMap((f) => f.starter?.id ?? []))
   const axes = pool.data.axes.style.length
   return team.squad
-    .filter((p) => p.minutes >= 300)
+    .filter((p) => pool.played(p, 300))
     .map((player): Sale => {
       const g = player.group
       const realistic = pool.inGroup(g).filter((q) => q.team !== team.id && (pool.club.get(q.team)?.strength ?? 0) - team.strength <= MAX_STEP_DOWN)
       const replaceable = player.sd && realistic.length ? realistic.reduce((s, q) => s + chanceBetter(q, player), 0) / realistic.length : 0.5
       const standing = player.sd ? pool.standing(player.rating, team.league, g) : 0.5
-      const rivals = team.squad.filter((q) => q.id !== player.id && q.minutes >= 600 && plays(q, player.position))
+      const rivals = team.squad.filter((q) => q.id !== player.id && pool.played(q, 600) && plays(q, player.position))
       const ahead = rivals.filter((q) => q.rating > player.rating)
       const starter = starting.has(player.id)
       const ageing = player.age === null ? 0 : Math.max(0, Math.min(1, (player.age - 27) / 6))

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { day } from '../format.ts'
+import { day, earlyMatches } from '../format.ts'
 import { useStore } from '../store.tsx'
 
 const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -12,6 +12,7 @@ export default function Home() {
   const [query, setQuery] = useState('')
   const [chosen, setLeague] = useState(leagues[0].id)
   const league = leagues.some((l) => l.id === chosen) ? chosen : leagues[0].id
+  const early = earlyMatches(leagues.find((l) => l.id === league))
   const [name, setName] = useState('')
   const [wanted, setBase] = useState(leagues[0].id)
   const base = leagues.some((l) => l.id === wanted) ? wanted : leagues[0].id
@@ -37,7 +38,8 @@ export default function Home() {
         </form>
         {!own && (updated ? (
           <p className="season">
-            <b>Current players,</b> from the last 12 months. Updated {day(updated)}. You can also{' '}
+            <b>Current players,</b> {early ? `from only ${early} matches per club so far, so ratings are an early guess` : 'from the last 12 months'}.{' '}
+            Updated {day(updated)}. You can also{' '}
             <button type="button" className="link" onClick={() => show('archive')}>see the 2017/18 archive</button> or{' '}
             <Link to="/data">load your own file</Link>.
           </p>

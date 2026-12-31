@@ -24,10 +24,12 @@ import orjson
 import polars as pl
 
 from scouter import people
-from scouter.highlightly import BRIDGES, LEAGUES, MIN_MATCHES, Client, Store, played, sync
+from scouter.highlightly import BRIDGES, LEAGUES, Client, Store, played, sync
 from scouter.profiles import GROUP, POSITIONS
 from scouter.ratings import BASIC, CLUB_EFFECT, K, standardise
 
+MIN_MATCHES = 4  # per club: below this a league is not shown (docs/evaluation.md, section 5)
+KEEPER_MATCHES = 8  # goalkeepers need more: after 4 matches their rating says next to nothing
 STYLE = ["passes", "key_passes", "shots", "dribbles", "duels", "tackling", "interceptions"]
 SOURCE = {
     "name": "Highlightly football API", "licence": "Highlightly terms, section 6.1", "url": "https://highlightly.net",
@@ -175,7 +177,7 @@ def build(store: Store, model: dict[str, Any], now: dt.datetime, wiki: dict[str,
     """The app's dataset, or None while no league has enough matches yet."""
     table, seen, cover = _table(store, now)
     for code, c in cover.items():
-        ready = "ready" if c["matches"] >= MIN_MATCHES else f"waiting for {MIN_MATCHES}"
+        ready = "shown" if c["matches"] >= MIN_MATCHES else f"waiting for {MIN_MATCHES}"
         log(f"{code}: {c['matches']:.0f} matches per club, newest {c['updated'] or 'none'} ({ready})")
     if not any(c["matches"] >= MIN_MATCHES for c in cover.values()):
         return None
@@ -222,7 +224,8 @@ def build(store: Store, model: dict[str, Any], now: dt.datetime, wiki: dict[str,
     season = season.with_columns(group=pl.Series([GROUP[p] for p in main]), tackling=pl.col("tackles"))
     rating = rate_live(season, model["basic"], strength, offset)
     style = standardise(season, STYLE, season["league"].to_numpy())
-    rated = (season["group"] != "GK") | (season["saved_minutes"] > 0)
+    enough = [code for code, c in cover.items() if c["matches"] >= KEEPER_MATCHES]
+    rated = (season["group"] != "GK") | ((season["saved_minutes"] > 0) & season["league"].is_in(enough))
 
     players = []
     for i, p in enumerate(season.iter_rows(named=True)):
@@ -237,7 +240,7 @@ def build(store: Store, model: dict[str, Any], now: dt.datetime, wiki: dict[str,
             "parts": [], "style": [round(float(z), 2) for z in style[i]], "stats": [],
             "goals": round(p["goals"]), "assists": round(p["assists"]),
         })  # fmt: skip
-    regulars = [p for p in players if p["minutes"] >= 600]
+    regulars = [p for p in players if p["minutes"] >= min(600, 45 * cover[club_league[p["team"]]]["matches"])]
     aged = sum(p["age"] is not None for p in regulars) / max(1, len(regulars))
     log(f"{len(players)} players, {aged:.0%} of regulars with a known age")
     names = {league.code: league.name for league in LEAGUES}
@@ -245,7 +248,8 @@ def build(store: Store, model: dict[str, Any], now: dt.datetime, wiki: dict[str,
         "season": "last 12 months", "live": True, "updated": max(c["updated"] for c in cover.values()),
         "built": now.isoformat(timespec="minutes"), "axes": {"style": STYLE, "stats": [], "parts": []},
         "leagues": [
-            {"id": c, "name": names[c], "strength": round(offset[c], 3), "updated": cover[c]["updated"]}
+            {"id": c, "name": names[c], "strength": round(offset[c], 3), "updated": cover[c]["updated"],
+             "matches": int(cover[c]["matches"])}
             for c in names if c in cover
         ],
         "clubs": [

@@ -59,8 +59,8 @@ consent); TheStatsAPI (allowed, but $50 a month and a request per player).
 **Why:** its terms allow storing and showing the data. A finished match never changes, so it is fetched once. Six
 leagues play about 60 matches a week, or about 120 requests with line-ups, against 700 on the free plan.
 **Cost:** the first fill needs about 2,700 requests for a full year. Leagues are
-filled one after the other to 8 matches per club, Brazil first, so the first one is usable after two days of the free
-plan. Then all of them go further back together.
+filled one after the other to 8 matches per club, Brazil first, so the first one is there on the first day of the free
+plan and complete to 8 matches on the second. Then all of them go further back together.
 
 ## ADR-019: Twelve rolling months, not "this season"
 
@@ -82,3 +82,12 @@ unambiguous; the player's club decides between namesakes. Otherwise the age stay
 gave an age to 66 of 420 players. The provider's own profiles: see ADR-018 and `data-sources.md`.
 **Result:** 170 of 227 Brazilian regulars (75%) on 44 matches from November and December 2026. The matches were not
 checked by hand, so precision is unmeasured.
+
+## ADR-022: Show a league from 4 matches, with limits that scale
+
+**Chosen:** minutes limits (900 to be suggested, 600 to count as cover) shrink in proportion while less than about
+20 matches of a league are loaded. A league appears from 4 matches per club with an "early" label until 12.
+Goalkeepers stay unrated until 8.
+**Rejected:** the first version, which waited for 8 matches but kept the 900-minute limit. Eight matches are 720
+minutes, so no club would have had a single suggestion.
+**Why:** see `evaluation.md`, section 5: outfield ratings already carry a signal after 4 matches, goalkeepers' do not.

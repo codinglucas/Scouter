@@ -28,7 +28,7 @@ BASE = "https://soccer.highlightly.net"
 FINISHED = {"Finished", "Finished after penalties", "Finished after extra time"}
 OFF = {"Postponed", "Cancelled", "Abandoned", "Awarded", "To be announced"}
 WINDOW_DAYS = 365
-MIN_MATCHES = 8  # per club: below this a league is not shown yet
+FILL_FIRST = 8  # matches per club to fetch for one league before going on to the next
 LINEUPS_PER_TEAM = 8  # enough to know where a regular plays
 LIST_MAX_AGE_DAYS = 30  # full fixture lists; in between, only dates with due matches are refreshed
 STATS = {
@@ -237,7 +237,7 @@ def _wanted(store: Store, code: str, now: dt.datetime) -> list[tuple[int, str, i
 def _first_fill(store: Store, code: str, now: dt.datetime) -> int:
     """How many matches back a league must go before it can be shown; a little spare for uneven fixtures."""
     clubs = {m["home"] for m in played(store, code, now)[:100]}
-    return round(MIN_MATCHES * len(clubs) * 0.55)
+    return round(FILL_FIRST * len(clubs) * 0.55)
 
 
 def _fetch(client: Client, store: Store, kind: str, match: int) -> None:
