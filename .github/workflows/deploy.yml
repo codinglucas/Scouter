@@ -1,0 +1,52 @@
+name: Deploy
+
+# Rebuilds the data from the open sources and publishes the site to GitHub Pages.
+# Nothing under data/ is committed; the build is the record of where every number comes from.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Reuse downloaded sources
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/open
+            data/build/wikidata_*.parquet
+            data/build/colours.parquet
+          key: sources-${{ hashFiles('scouter/sources.py', 'scouter/transfers.py', 'scouter/events.py') }}
+      - run: uv sync --locked --no-dev
+      - run: uv run --no-dev python -m scouter
+      - run: npm ci && npm run backtest && npm run build
+        working-directory: web
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+      - id: pages
+        uses: actions/deploy-pages@v4
