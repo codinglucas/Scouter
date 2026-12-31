@@ -1,179 +1,132 @@
-# WeScout
+# Scouter
 
-**Live demo:** _coming soon_ · ![demo GIF placeholder](docs/demo.gif)
+**Who should your club sign, and who should it sell?** Pick a team and Scouter finds its weak positions,
+suggests players who fit and would improve it, and reviews the squad for sales. It is free, needs no
+account, and is refreshed every day.
 
-> **Disclaimer:** This project is a personal, educational exercise built for learning purposes (web scraping, APIs, data handling, and basic frontend/backend integration). It is **not** a commercial product, and there is **no intent to commercialize, sell, or monetize** it in any way. It scrapes publicly viewable data from Transfermarkt and SofaScore for personal, non-commercial use only, and is not affiliated with, endorsed by, or sponsored by either site. Use of this code is subject to those sites' respective terms of service.
+![A signing suggestion for Marseille: the player's style drawn over the team's, with opinions on improvement, team fit and league fit](docs/sign.jpg)
 
-WeScout is a football scouting tool. A data pipeline pulls player and season statistics from a
-licensed API into a local DuckDB database, matches the same player across sources, and serves
-filtered searches (position, age, value, minutes) from a FastAPI backend in milliseconds. The
-old version scraped live on every request and took minutes. Phase 2 adds per-90 analytics and
-a model that predicts how a player's value will change over two years.
+## What it does
 
-## Architecture
+- **Current players** of the Brasileirão, Premier League, La Liga, Serie A, Bundesliga and Ligue 1, over the last
+  12 months. The open 2017/18 season stays available as an archive.
+- **Any other team:** [load a CSV](#your-own-data) of any league and season, or build a squad by hand.
+- **Signings**, for one position or anywhere, with an opinion on each: does the player improve you, fit how
+  the team plays, and fit the league? Filter by age and league, and choose *win now*, *balanced* or *build*.
+- **Sales:** who to sell, who to listen to offers for, who to keep, and why.
+- **Try it:** add or remove players and see the advice change.
+
+Every source is used within its licence or terms: [what was checked](docs/data-sources.md).
+
+## How it works
 
 ```mermaid
 flowchart LR
-    subgraph Providers
-        AF["API-Football<br/>(licensed)"]
-        SB["StatsBomb open data<br/>(planned)"]
-        LP["local_providers/<br/>Transfermarkt, SofaScore<br/>(local only, git-ignored)"]
-    end
-    AF & SB & LP --> HC["Shared HTTP client<br/>rate limit · raw cache · quota · backoff"]
-    HC --> ETL["ETL (python -m wescout.etl)<br/>checkpoints · idempotent upserts"]
-    ETL --> DB[("DuckDB<br/>data/wescout.duckdb")]
-    ETL --> M["ID matching<br/>names + DOB + club → auto / review / new"]
-    M --> DB
-    DB --> API["FastAPI<br/>/api/players/search<br/>PUBLIC_MODE filter in SQL"]
-    API --> FE["Static frontend<br/>(frontend/)"]
+    W["Wyscout events 2017/18<br/>CC BY 4.0"] --> E["Parse<br/>2.9M actions"]
+    E --> V["Action values<br/>gradient boosting"]
+    V --> R["Player ratings<br/>shrinkage per skill"]
+    O["openfootball<br/>CC0"] --> S["Club and league strength<br/>ridge regression"] --> R
+    R --> J["Static JSON"]
+    J --> T["Engine in TypeScript<br/>needs, fit, upgrades, sales"]
+    H["Highlightly API<br/>new matches, daily"] --> L["Current ratings<br/>eight-stat model"]
+    R --> L --> J
+    C["Your CSV<br/>stays in the browser"] --> T
+    T --> A["Web app"]
+    K["Wikidata transfers<br/>CC0"] --> B["Backtest"]
+    T --> B
 ```
 
-- **Providers** turn each source's payloads into typed records. They never touch the database.
-- **The ETL** is the only code that calls providers. The API never does: every search is a
-  single SQL query.
-- **Facts are keyed by the provider's own IDs**, and one column links them to a canonical
-  player. Re-matching a player never rewrites data.
-  See [`docs/decisions.md`](docs/decisions.md) (ADR-003).
+1. **Action values.** Two classifiers estimate the chance of scoring and conceding within ten actions. An
+   action is worth the change it causes (the idea behind [VAEP](https://doi.org/10.1145/3292500.3330758)).
+2. **Ratings.** Passing, carrying, chances, finishing and saves are rated apart, against others in the
+   position. Each is pulled towards average according to how many minutes it takes to become reliable, and
+   part of the credit goes to the club.
+3. **Advice.** The engine compares starters with the league's regulars, candidates with the player they
+   would replace, and playing styles with the team and league.
 
-## Quick start
+## Does it work?
 
-```bash
-uv sync                                   # Python ≥ 3.12, pinned via uv.lock
-cp .env.example .env                      # add API_FOOTBALL_KEY
-uv run python -m wescout.etl --seasons 2023            # resumable; re-run daily on the free plan
-uv run uvicorn wescout.api.main:app --port 5050        # API + frontend at http://localhost:5050
-```
+Everything is fitted on earlier matches and tested on later ones, against simple baselines.
 
-### ETL
-
-```bash
-uv run python -m wescout.etl --competitions 39,140 --seasons 2022,2023 --transfers
-uv run python -m wescout.etl --max-requests 20     # cap the requests used by this run
-uv run python -m wescout.etl --resolve-only        # re-run ID matching only
-```
-
-Default leagues: Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Eredivisie, Primeira
-Liga and Brasileirão. On API-Football's free plan the limits are:
-- 100 requests per day;
-- seasons 2022–2024 only;
-- at most 3 pages per query.
-
-So the ETL loads league by league and club by club, about 50 requests per league-season. When
-the quota runs out it stops cleanly, and the next run continues from the last checkpoint. Each
-run prints a JSON summary: records, runtime, requests used and quota left.
-
-### API
-
-| Route | Notes |
-|---|---|
-| `GET /api/players/search` | `min_age`, `max_age`, `min_value`, `max_value`, `position` (gk, cb, lb, …), `season`, `min_minutes`, `limit` |
-| `GET /api/positions` | position codes used by the frontend |
-| `GET /api/health` | status + whether public mode is on |
-
-Interactive docs at `/docs`. (On macOS, port 5000 is taken by AirPlay Receiver, so use another port; the frontend calls the API on the same origin.)
-
-### Tests and checks
-
-```bash
-uv run pytest            # no network: a socket guard fails any test that tries
-uv run ruff check . && uv run ruff format --check . && uv run mypy wescout
-```
-
-CI runs the same commands on every push and pull request (`.github/workflows/ci.yml`).
-
-### Local-only: SofaScore ratings from a CSV
-
-You can add SofaScore season ratings for your own local use. WeScout never fetches them; it
-only reads a file you fill in, `data/sofascore_ratings.csv` (git-ignored):
-
-```
-player_name,club,season,rating,minutes,date_of_birth
-Manuel Akanji,Manchester City,2024/25,7.05,2380,
-```
-
-- One row is one player, one season and one club. The rating covers all competitions.
-- `date_of_birth` is optional; it makes matching certain.
-
-```bash
-uv run python -m wescout.etl --import-sofascore data/sofascore_ratings.csv
-```
-
-How rows are matched:
-- With a date of birth, the importer uses the normal matcher.
-- Without one, a row is linked only when its name clearly identifies one player at that club.
-  Anything else goes to `match_reviews` instead of being guessed.
-- To resolve a review, add a line to `data/manual_matches.csv`
-  (`sofascore_manual,<id>,api_football,<api-football id>,note`) and run `--resolve-only`.
-
-With `PUBLIC_MODE=false`, every search result gets `sofascore_ratings` for the last 3
-completed seasons (minutes-weighted when a player had two clubs in a season). In public mode the
-list is always empty. Re-importing the file replaces each listed player's rows, so edits are
-picked up.
-
-## Data sources and licensing
-
-| Source | License | Used for | In public demo |
-|---|---|---|---|
-| [API-Football](https://www.api-football.com) | Licensed (API key) | players, season stats, clubs, transfers | yes, with attribution |
-| [StatsBomb open data](https://github.com/statsbomb/open-data) | Open data licence | planned | yes, with attribution |
-| Transfermarkt, SofaScore | Terms prohibit scraping | local experiments only | **never** |
-| Hand-filled SofaScore ratings CSV | `local_scrape` (local only) | ratings for the last 3 seasons in local searches | **never** |
-
-- The scraper code isn't in this repository. It lives in a git-ignored `local_providers/`
-  folder and only loads with `ENABLE_LOCAL_SCRAPERS=true`. It uses an honest User-Agent, waits
-  at least 2 s between requests, runs nothing in parallel, and caches responses. When a site
-  refuses (both currently do), the code stops; it never works around a block.
-- `PUBLIC_MODE=true` is the default. It removes every scraped value, position and player from
-  API responses, and is enforced in SQL.
-- No scraped data is used to train or evaluate models.
-- No data is committed: `data/`, `*.duckdb`, caches and `.env` are git-ignored.
-
-## Measured results
-
-Full method in [`docs/benchmarks.md`](docs/benchmarks.md).
-
-| Metric | Before (Flask + live scraping) | After (FastAPI + DuckDB) |
+| Question | Baseline | Scouter |
 |---|---|---|
-| Search latency | ~3 min estimated (endpoint actually returned HTTP 500) | **~6 ms** median, < 7 ms p95 |
-| Third-party requests per search | ~200–300 | 0 |
-| ID matching (21 labelled pairs) | regex on page text | precision 1.00, recall 0.81 |
+| Do first-half ratings predict the second half? (correlation inside each position, 1,324 players) | goals + assists 0.17, raw value 0.28 | **0.39** |
+| Same, using only eight basic stats on a league it never saw (your own file) | goals + assists 0.17 | **0.33** |
+| Players who changed club mid-season: error at the new club (40 players) | position average 0.215, raw value 0.288 | **0.196** |
+| When it says "74% likely to be better", how often is that true? | | **75%** |
+| Where do real summer 2018 signings rank among ~236 candidates? (171 signings, 50% is guessing) | highest rating 53% | **56%** ± 4 |
+| Does the sell score pick out who really left? (AUC, 0.5 is guessing) | fewest minutes 0.53 | 0.51 |
+
+Read the last two rows honestly: agreement with real clubs is only a little better than chance, and the sell
+advice does **not** predict departures. Clubs also weigh money, contracts and people, which no open data
+has. Method, caveats and what was tried are in [docs/evaluation.md](docs/evaluation.md).
+
+**Known limits:** defending is barely measured, work off the ball is not measured at all, and there are no
+fees, wages or injuries.
+
+## Your own data
+
+One row per player, one provider per file, and the whole league, not only your team.
+
+| Columns | |
+|---|---|
+| Required | `name`, `team`, `position` (GK, CB, LB, RB, DM, CM, AM, LW, RW, ST), `minutes` |
+| For ratings (season totals) | `goals`, `assists`, `shots`, `key_passes`, `passes`, `dribbles`, `tackles`, `interceptions` |
+| Optional | `league`, `age`, `crosses`, `aerials` |
+
+Common English and Portuguese header names work, with commas, semicolons or tabs. The app has a template to
+download. The file is never uploaded. Only load data you have the right to use.
+
+## Run it
+
+For current players, get a free key at [highlightly.net](https://highlightly.net/login) and put
+`HIGHLIGHTLY_API_KEY=...` in `.env`. Without a key the app shows the 2017/18 archive.
+
+Needs [uv](https://docs.astral.sh/uv/) and Node 24 or later.
+
+```bash
+uv sync
+uv run python -m scouter        # downloads the open data (80 MB) and builds everything
+uv run --env-file .env python -m scouter.live   # current players, at most 95 requests a day
+cd web
+npm ci
+npm run backtest                # optional: tests the advice against real transfers
+npm run dev                     # http://localhost:5173
+```
+
+The first fill of current players needs about 2,700 requests. The free plan (100 a day) fills one league at a time,
+about one every two days. A league shows up from 4 matches per club, marked as early. A paid month fills everything
+in one run with `--budget 3000`. After that, about 120 requests a week keep it current.
+
+The model build takes about 40 seconds on a laptop, plus the download and about 3 minutes of Wikidata
+queries the first time. `npm run build` writes a static site to `web/dist` that any host can serve.
+
+```bash
+uv run pytest && uv run ruff check . && uv run mypy scouter
+cd web && npm test && npm run lint
+```
+
+Tests never use the network. No data is committed: `.github/workflows/deploy.yml` rebuilds it from the
+sources and publishes the site every morning.
 
 ## Project structure
 
 ```
-wescout/
-  config.py            settings from env (.env)
-  models.py            typed records shared by providers, DB and API
-  providers/           Provider protocol, shared HTTP client, API-Football, registry
-  db/                  migrations (SQL), connection + runner, upserts, integrity checks
-  matching.py          name normalisation, scoring, manual overrides
-  resolve.py           assigns canonical player IDs in the DB
-  etl.py               CLI: python -m wescout.etl
-  api/                 FastAPI app + search query
-frontend/              static HTML/CSS/JS (served by the API)
-scripts/               benchmark_search.py, eval_matching.py
-eval/match_labels.csv  hand-labelled pairs for matching precision/recall
-tests/                 pytest, recorded fixtures only
-docs/                  benchmarks.md, decisions.md
+scouter/            Python pipeline: sources, events, value, profiles, strength, ratings, export
+scouter/live.py     Current players: highlightly.py fetches matches, people.py adds ages from Wikidata
+web/src/engine.ts   The recommendation engine, shared by the app and the backtest
+web/src/ownfile.ts  Reads a user's CSV in the browser
+web/scripts/        backtest.ts
+docs/               data sources, evaluation, design decisions
 ```
 
-## Roadmap
+## Licences and credits
 
-1. **Data foundation** (this phase): providers → DuckDB → ETL → API. ✅
-2. **Analytics + ML:** per-90 stats, percentiles by position and league, role scores, similar
-   players, and the two-year value-growth model. The model is evaluated on a time-based split
-   against naive baselines.
-3. **Product:** a clickable 4-2-3-1 pitch for picking positions and roles.
-4. **Bonus:** natural-language search, where an LLM translates text into a structured query.
-   The LLM never names players or invents stats.
+Code: [MIT](LICENSE). Data: Pappalardo, L., Cintia, P., Rossi, A. et al.
+[*A public data set of spatio-temporal match events in soccer competitions*](https://doi.org/10.1038/s41597-019-0247-7),
+Scientific Data 6, 236 (2019), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), aggregated and
+modelled by Scouter; openfootball and Wikidata, CC0. Current matches: [Highlightly](https://highlightly.net), under
+its terms. Details in [docs/data-sources.md](docs/data-sources.md).
 
-## Limitations
-
-- **Free-plan coverage.** Seasons are 2022–2024 only, and a full 8-league season needs about 4
-  days of quota.
-- **Coarse positions.** API-Football reports only GK/DF/MF/FW, so a search for `lb` falls back
-  to all defenders when no detailed position is known.
-- **No licensed market values yet.** In public mode the value filter has nothing to apply to,
-  and the Phase 2 target is still open (ADR-006).
-- **Some legacy stats are missing.** Pass completion and big chances created aren't available
-  from API-Football at season level.
+Not affiliated with any club, league or data provider. Scouter was previously called WeScout, a local
+scouting tool; its code is in the git history.

@@ -12,22 +12,22 @@ build/
 # Secrets
 .env
 .env.*
-!.env.example
 
-# Data - never committed (see CLAUDE.md)
+# Data is rebuilt from the open sources, never committed
 data/
-*.duckdb
-*.duckdb.wal
+web/public/data/
 *.db
 *.sqlite
+*.duckdb
+*.parquet
+
+# Leftovers of the old local-only scraping tool: never publish
+local_providers/
 player_cache.json
-raw_*.json
-cache/
+sofascore_results.csv
 
 # OS / editors
 .DS_Store
 .idea/
 .vscode/
-
-# Scraper providers: local personal use only, never pushed (see CLAUDE.md)
-local_providers/
+.claude/settings.local.json
