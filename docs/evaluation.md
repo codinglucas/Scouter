@@ -73,3 +73,17 @@ these transfers. The "realistic only" limit was: it was chosen so that it keeps 
 
 Real transfers are not the same as good transfers. This shows whether the advice resembles what clubs do, not
 whether following it would win matches.
+
+## 4. Current players
+
+Live data has match totals, not every action, so current players get the eight-stat model (0.33 in section 2,
+measured on leagues it had not seen). As an end-to-end check, the 2017/18 season was replayed through the live
+pipeline in the provider's format. Correlation with the full rating, for players with 900 minutes or more:
+
+| GK | CB | FB | DM | CM | AM | W | ST |
+|---|---|---|---|---|---|---|---|
+| 0.92 | 0.76 | 0.69 | 0.66 | 0.74 | 0.54 | 0.74 | 0.64 |
+
+This is the season the model was trained on, so it checks that the pipeline is wired correctly and shows how much
+detail is lost. It is not a new accuracy result. Positions were taken from the full model, because the open data has
+no line-up rows. The accuracy on current seasons has not been measured yet.

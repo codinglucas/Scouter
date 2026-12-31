@@ -4,6 +4,8 @@ Newest last. ADR-001 to ADR-010 belong to WeScout, the earlier tool, and are in 
 
 ## ADR-011: Only openly licensed data, even though it is old
 
+*Partly replaced by ADR-018: the model is still built on this data, but the site shows current players.*
+
 **Chosen:** the 2017/18 Wyscout dataset (CC BY 4.0), openfootball and Wikidata (CC0).
 **Rejected:** scraped sources, Kaggle copies of them, StatsBomb open data, API-Football.
 See [data-sources.md](data-sources.md).
@@ -48,3 +50,25 @@ style is drawn over it.
 **Chosen:** the app shows that agreement with real signings is modest and that the sell advice does not
 predict departures.
 **Why:** the tool gives opinions about real people's jobs. Users need to know how much weight they can bear.
+
+## ADR-018: Current players from Highlightly, one request per match
+
+**Chosen:** box scores and line-ups from Highlightly, rated by the eight-stat model trained on the open data.
+**Rejected:** scraping; API-Football (no right to publish, free plan stops at 2024); Sportmonks (no storage without
+consent); TheStatsAPI (allowed, but $50 a month and a request per player).
+**Why:** its terms allow storing and showing the data. A finished match never changes, so it is fetched once. Six
+leagues play about 60 matches a week, or about 120 requests with line-ups, against 700 on the free plan.
+**Cost:** the first fill needs about 2,700 requests for a full year. The queue takes the newest match of every
+league in turn, so leagues become usable together, after 8 matches per club.
+
+## ADR-019: Twelve rolling months, not "this season"
+
+**Why:** Brazil plays February to December and Europe August to May. A window avoids an empty app every time a
+season starts, and always gives players a full year of minutes.
+
+## ADR-020: Leagues on one scale
+
+**Chosen:** a league that is one goal per match stronger adds 1/11 goal to each player. Gaps come from Champions
+League, Europa League and Club World Cup results.
+**Why:** a rating inside a league says nothing about another league. Few matches connect Brazil with Europe, so that
+gap is shrunk towards zero and is probably understated. Open data cannot test this step.

@@ -2,21 +2,21 @@
 
 **Who should your club sign, and who should it sell?** Pick a team and Scouter finds its weak positions,
 suggests players who fit and would improve it, and reviews the squad for sales. It is free, needs no
-account, and runs entirely in the browser on openly licensed data.
+account, and is refreshed every day.
 
 ![A signing suggestion for Marseille: the player's style drawn over the team's, with opinions on improvement, team fit and league fit](docs/sign.jpg)
 
 ## What it does
 
-- **Any of 98 built-in clubs** (Premier League, La Liga, Serie A, Bundesliga, Ligue 1, season 2017/18).
+- **Current players** of the Brasileirão, Premier League, La Liga, Serie A, Bundesliga and Ligue 1, over the last
+  12 months. The open 2017/18 season stays available as an archive.
 - **Any other team:** [load a CSV](#your-own-data) of any league and season, or build a squad by hand.
 - **Signings**, for one position or anywhere, with an opinion on each: does the player improve you, fit how
   the team plays, and fit the league? Filter by age and league, and choose *win now*, *balanced* or *build*.
 - **Sales:** who to sell, who to listen to offers for, who to keep, and why.
 - **Try it:** add or remove players and see the advice change.
 
-The built-in season is old on purpose. No source was found with current player statistics and a licence
-that lets a free public tool share them ([what was checked](docs/data-sources.md)).
+Every source is used within its licence or terms: [what was checked](docs/data-sources.md).
 
 ## How it works
 
@@ -28,6 +28,8 @@ flowchart LR
     O["openfootball<br/>CC0"] --> S["Club and league strength<br/>ridge regression"] --> R
     R --> J["Static JSON"]
     J --> T["Engine in TypeScript<br/>needs, fit, upgrades, sales"]
+    H["Highlightly API<br/>new matches, daily"] --> L["Current ratings<br/>eight-stat model"]
+    R --> L --> J
     C["Your CSV<br/>stays in the browser"] --> T
     T --> A["Web app"]
     K["Wikidata transfers<br/>CC0"] --> B["Backtest"]
@@ -77,16 +79,24 @@ download. The file is never uploaded. Only load data you have the right to use.
 
 ## Run it
 
+For current players, get a free key at [highlightly.net](https://highlightly.net/login) and put
+`HIGHLIGHTLY_API_KEY=...` in `.env`. Without a key the app shows the 2017/18 archive.
+
 Needs [uv](https://docs.astral.sh/uv/) and Node 24 or later.
 
 ```bash
 uv sync
 uv run python -m scouter        # downloads the open data (80 MB) and builds everything
+uv run --env-file .env python -m scouter.live   # current players, at most 95 requests a day
 cd web
 npm ci
 npm run backtest                # optional: tests the advice against real transfers
 npm run dev                     # http://localhost:5173
 ```
+
+The first fill of current players needs about 2,700 requests. The free plan (100 a day) shows each league once it
+has 8 matches per club; a paid month fills everything in one run with `--budget 3000`. After that, about 120
+requests a week keep it current.
 
 The model build takes about 40 seconds on a laptop, plus the download and about 3 minutes of Wikidata
 queries the first time. `npm run build` writes a static site to `web/dist` that any host can serve.
@@ -97,12 +107,13 @@ cd web && npm test && npm run lint
 ```
 
 Tests never use the network. No data is committed: `.github/workflows/deploy.yml` rebuilds it from the
-sources and publishes the site.
+sources and publishes the site every morning.
 
 ## Project structure
 
 ```
 scouter/            Python pipeline: sources, events, value, profiles, strength, ratings, export
+scouter/live.py     Current players: highlightly.py fetches matches, people.py adds ages from Wikidata
 web/src/engine.ts   The recommendation engine, shared by the app and the backtest
 web/src/ownfile.ts  Reads a user's CSV in the browser
 web/scripts/        backtest.ts
@@ -114,7 +125,8 @@ docs/               data sources, evaluation, design decisions
 Code: [MIT](LICENSE). Data: Pappalardo, L., Cintia, P., Rossi, A. et al.
 [*A public data set of spatio-temporal match events in soccer competitions*](https://doi.org/10.1038/s41597-019-0247-7),
 Scientific Data 6, 236 (2019), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), aggregated and
-modelled by Scouter; openfootball and Wikidata, CC0. Details in [docs/data-sources.md](docs/data-sources.md).
+modelled by Scouter; openfootball and Wikidata, CC0. Current matches: [Highlightly](https://highlightly.net), under
+its terms. Details in [docs/data-sources.md](docs/data-sources.md).
 
 Not affiliated with any club, league or data provider. Scouter was previously called WeScout, a local
 scouting tool; its code is in the git history.

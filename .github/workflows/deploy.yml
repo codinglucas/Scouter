@@ -1,10 +1,13 @@
 name: Deploy
 
-# Rebuilds the data from the open sources and publishes the site to GitHub Pages.
-# Nothing under data/ is committed; the build is the record of where every number comes from.
+# Every morning: fetch the matches played since yesterday, rate the players and publish to GitHub Pages.
+# Needs the repository secret HIGHLIGHTLY_API_KEY; without it the site shows the open 2017/18 season.
+# Set the repository variable HIGHLIGHTLY_DAILY_REQUESTS on a paid plan. Nothing under data/ is committed.
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: "17 6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -14,11 +17,14 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      HIGHLIGHTLY_API_KEY: ${{ secrets.HIGHLIGHTLY_API_KEY }}
+      HIGHLIGHTLY_DAILY_REQUESTS: ${{ vars.HIGHLIGHTLY_DAILY_REQUESTS }}
     environment:
       name: github-pages
       url: ${{ steps.pages.outputs.page_url }}
@@ -42,7 +48,24 @@ jobs:
           key: sources-${{ hashFiles('scouter/sources.py', 'scouter/transfers.py', 'scouter/events.py') }}
       - run: uv sync --locked --no-dev
       - run: uv run --no-dev python -m scouter
-      - run: npm ci && npm run backtest && npm run build
+      - run: npm ci && npm run backtest
+        working-directory: web
+      - name: Matches fetched on earlier days
+        uses: actions/cache/restore@v4
+        with:
+          path: data/live
+          key: live-${{ github.run_id }}
+          restore-keys: live-
+      - name: Current players
+        if: env.HIGHLIGHTLY_API_KEY != ''
+        run: uv run --no-dev python -m scouter.live
+      - name: Keep the matches for tomorrow
+        if: always() && env.HIGHLIGHTLY_API_KEY != ''
+        uses: actions/cache/save@v4
+        with:
+          path: data/live
+          key: live-${{ github.run_id }}-${{ github.run_attempt }}
+      - run: npm run build
         working-directory: web
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
