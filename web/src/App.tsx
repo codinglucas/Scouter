@@ -21,6 +21,12 @@ function Shell() {
       <footer>
         {pool.data.own ? (
           <p>Showing your file “{pool.data.season}”. It stays in this browser.</p>
+        ) : pool.data.live ? (
+          <p>
+            Match data: <a href="https://highlightly.net">Highlightly</a>, aggregated and modelled by Scouter. The model is trained on{' '}
+            <a href="https://doi.org/10.6084/m9.figshare.c.4415000">Wyscout match events 2017/18</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
+            Ages and club colours: Wikidata, CC0.
+          </p>
         ) : (
           <p>
             Data: <a href="https://doi.org/10.6084/m9.figshare.c.4415000">Pappalardo et al., Wyscout match events 2017/18</a>,{' '}

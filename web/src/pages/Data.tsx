@@ -9,7 +9,7 @@ Example Keeper,Example FC,Example League,GK,29,2700,0,0,0,0,810,0,1,4,0,20
 `
 
 export default function Data() {
-  const { pool, warnings, loadFile, useOpenData: backToOpen } = useStore()
+  const { pool, warnings, loadFile, closeFile } = useStore()
   const [error, setError] = useState('')
   const [over, setOver] = useState(false)
   const go = useNavigate()
@@ -46,7 +46,7 @@ export default function Data() {
           <p><b>{pool.data.season}</b> is loaded: {pool.data.players.length.toLocaleString('en')} players, {pool.data.clubs.length} teams.</p>
           {warnings.length > 0 && <ul>{warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
           <button type="button" className="primary" onClick={() => go('/')}>Choose a team</button>{' '}
-          <button type="button" className="text" onClick={backToOpen}>Go back to the built-in data</button>
+          <button type="button" className="text" onClick={closeFile}>Go back to the built-in data</button>
         </div>
       )}
       <h2>What the file needs</h2>

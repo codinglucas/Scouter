@@ -1,17 +1,20 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { day } from '../format.ts'
 import { useStore } from '../store.tsx'
 
 const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 
 export default function Home() {
-  const { pool, made, create } = useStore()
-  const { clubs, leagues, own, season } = pool.data
+  const { pool, made, create, live, show } = useStore()
+  const { clubs, leagues, own, season, updated } = pool.data
   const go = useNavigate()
   const [query, setQuery] = useState('')
-  const [league, setLeague] = useState(leagues[0].id)
+  const [chosen, setLeague] = useState(leagues[0].id)
+  const league = leagues.some((l) => l.id === chosen) ? chosen : leagues[0].id
   const [name, setName] = useState('')
-  const [base, setBase] = useState(leagues[0].id)
+  const [wanted, setBase] = useState(leagues[0].id)
+  const base = leagues.some((l) => l.id === wanted) ? wanted : leagues[0].id
   const found = useMemo(() => {
     const q = plain(query.trim())
     return q
@@ -32,12 +35,19 @@ export default function Home() {
             aria-label="Search for a club" autoComplete="off"
           />
         </form>
-        {!own && (
+        {!own && (updated ? (
           <p className="season">
-            <b>Built-in data covers {season}:</b> 98 clubs in five leagues, the most recent full set we found with an open
-            licence. For today's players, or any other league, <Link to="/data">load your own file</Link>.
+            <b>Current players,</b> from the last 12 months. Updated {day(updated)}. You can also{' '}
+            <button type="button" className="link" onClick={() => show('archive')}>see the 2017/18 archive</button> or{' '}
+            <Link to="/data">load your own file</Link>.
           </p>
-        )}
+        ) : (
+          <p className="season">
+            <b>These players are from {season}.</b>{' '}
+            {live ? <button type="button" className="link" onClick={() => show('live')}>Back to current players</button>
+              : <>For today's players, or any other league, <Link to="/data">load your own file</Link>.</>}
+          </p>
+        ))}
       </section>
 
       <section aria-label="Clubs">

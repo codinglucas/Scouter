@@ -6,6 +6,7 @@ import {
   type Filters, type Pick, type Plan, type Player, type Pool, type Pos, type Team,
 } from '../engine.ts'
 import { Fingerprint, Meter, Pitch, Segmented } from '../parts.tsx'
+import { day } from '../format.ts'
 import { useStore } from '../store.tsx'
 
 type Tab = 'overview' | 'sign' | 'sell' | 'squad'
@@ -42,7 +43,7 @@ export default function TeamPage() {
   return (
     <div className="team" style={{ '--accent': accent(team.colours) } as CSSProperties}>
       <aside>
-        <p className="crumb">{league?.name}{pool.data.own ? '' : `, ${pool.data.season}`}</p>
+        <p className="crumb">{league?.name}{pool.data.own ? '' : `, ${pool.data.updated ? `updated ${day(pool.data.updated)}` : pool.data.season}`}</p>
         <h1 className={team.name.length > 16 ? 'long' : ''}>{team.name}</h1>
         {team.squad.length > 0 && (
           <Fingerprint
@@ -142,7 +143,7 @@ function Sign({ pool, team, formation, pos, setPos, focus, setFocus }: {
     return pos ? recommend(pool, team, formation, pos, plan, filters) : recommendAnywhere(pool, team, formation, plan, filters)
   }, [pool, team, formation, pos, plan, age, from, reach])
   const slots = [...new Set(FORMATIONS[formation].map((s) => s.pos))]
-  const unrated = pool.data.own && pos === 'GK'
+  const unrated = pos === 'GK' && !pool.data.players.some((p) => p.group === 'GK' && p.sd)
 
   return (
     <section>
@@ -167,7 +168,7 @@ function Sign({ pool, team, formation, pos, setPos, focus, setFocus }: {
           </label>
         )}
       </div>
-      {unrated ? <p className="empty">Goalkeepers in your file are not rated, because the eight stats do not describe goalkeeping.</p>
+      {unrated ? <p className="empty">Goalkeepers are not rated here, because these stats do not describe goalkeeping.</p>
         : !picks.length ? <p className="empty">Nobody matches. Try another age, league or position{reach && !pool.data.own ? ', or turn off “Realistic only”' : ''}.</p> : (
           <ol className="picks">
             {picks.slice(0, limit).map((p) => (
@@ -287,7 +288,7 @@ function Squad({ team }: { team: Team }) {
               <tr key={p.id}>
                 <th scope="row">{p.name}{p.team !== team.id && <span className="tag">added</span>}</th>
                 <td>{p.position}</td><td>{p.age === null ? '–' : Math.floor(p.age)}</td><td>{p.minutes.toLocaleString('en')}</td>
-                <td>{pool.data.own && p.group === 'GK' ? 'Not rated' : `${Math.round(pool.standing(p.rating, team.league, GROUP[p.position]) * 100)}%`}</td>
+                <td>{!p.sd ? 'Not rated' : `${Math.round(pool.standing(p.rating, team.league, GROUP[p.position]) * 100)}%`}</td>
                 <td><button type="button" className="x" onClick={() => drop(team.id, p)} aria-label={`Remove ${p.name}`}>×</button></td>
               </tr>
             ))}

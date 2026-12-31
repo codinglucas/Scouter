@@ -34,7 +34,7 @@ const Block = ({ title, children }: { title: string; children: ReactNode }) => <
 const percent = (v: number) => `${Math.round(v * 100)}%`
 
 export default function Method() {
-  const { open } = useStore()
+  const { pool } = useStore()
   const [r, setR] = useState<Report | null>(null)
   useEffect(() => {
     void fetch(`${import.meta.env.BASE_URL}data/evaluation.json`).then((x) => x.json()).then(setR).catch(() => setR(null))
@@ -49,6 +49,11 @@ export default function Method() {
         <li><b>Find the gaps.</b> Each starter is compared with the regulars of the league. Age and missing backups add urgency.</li>
         <li><b>Judge the fit.</b> The style of a player is compared with how your team and league play in that position.</li>
       </ol>
+
+      <p className="small">
+        The model is trained and tested on 2017/18, the open season with every action recorded. Current players only have match totals, so they
+        are rated by its smaller version: “eight basic stats” in the first chart.
+      </p>
 
       {r && (
         <div className="blocks">
@@ -91,7 +96,8 @@ export default function Method() {
       <section>
         <h2>What it cannot see</h2>
         <ul className="plain">
-          <li><b>Today.</b> The built-in data is the 2017/18 season. No licence we found lets a free tool share current player statistics.</li>
+          <li><b>The last few days.</b> Current players are refreshed once a day, and a player who moves changes club here after a first match there.</li>
+          <li><b>How leagues compare.</b> Few matches are played between leagues, so the gap between them is a rough estimate.</li>
           <li><b>Good defending.</b> The value of defensive actions did not repeat from one half of the season to the other, so it is left out of ratings. Defenders are judged mostly on what they do with the ball.</li>
           <li><b>Work off the ball.</b> Pressing, runs and positioning are not in the data, so hard-working forwards can look worse than they are.</li>
           <li><b>Money.</b> Fees, wages and contract lengths have no open source, so the advice ignores them.</li>
@@ -101,7 +107,7 @@ export default function Method() {
       <section>
         <h2>Sources and licences</h2>
         <ul className="plain">
-          {open.sources.map((s) => (
+          {pool.data.sources.map((s) => (
             <li key={s.name}><b><a href={s.url}>{s.name}</a></b> (<a href={s.licence_url}>{s.licence}</a>). {s.used_for}. <span>{s.credit}</span></li>
           ))}
         </ul>

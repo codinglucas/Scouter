@@ -3,7 +3,7 @@ import { phi, type Filled, type Player } from './engine.ts'
 
 const AXIS: Record<string, string> = {
   passes: 'On the ball', long: 'Long passes', progressive: 'Forward passes', key_passes: 'Chances made', crosses: 'Crosses',
-  dribbles: 'Dribbles', shots: 'Shots', tackles: 'Ground duels', interceptions: 'Interceptions', aerials: 'Headers',
+  dribbles: 'Dribbles', shots: 'Shots', tackles: 'Ground duels', interceptions: 'Interceptions', aerials: 'Headers', tackling: 'Tackles', duels: 'Duels',
 }
 const SIZE = 400
 const C = SIZE / 2

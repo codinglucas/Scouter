@@ -35,6 +35,8 @@ export interface League { id: string; name: string; strength: number }
 export interface Dataset {
   season: string
   own: boolean // loaded from the user's file
+  live?: boolean // current players, refreshed daily
+  updated?: string // date of the newest match in it
   axes: { style: string[]; stats: string[]; parts: string[] }
   leagues: League[]
   clubs: Club[]
@@ -324,6 +326,7 @@ const AXIS_WORDS: Record<string, [string, string]> = {
   progressive: ['moves the ball forward', 'rarely plays forward passes'], key_passes: ['creates chances', 'creates little'],
   crosses: ['crosses often', 'rarely crosses'], dribbles: ['takes players on', 'rarely dribbles'], shots: ['shoots often', 'rarely shoots'],
   tackles: ['gets into many ground duels', 'avoids ground duels'], interceptions: ['intercepts a lot', 'intercepts little'],
+  tackling: ['tackles a lot', 'tackles little'], duels: ['contests many duels', 'contests few duels'],
   aerials: ['contests many headers', 'contests few headers'],
 }
 export const axisWords = (axis: string, z: number) => AXIS_WORDS[axis]?.[z >= 0 ? 0 : 1] ?? axis

@@ -165,7 +165,7 @@ export function fromCsv(text: string, base: Dataset, fileName: string): Loaded {
   return {
     warnings,
     data: {
-      ...base, own: true, season: fileName, axes: { style, stats: style, parts: [] }, players,
+      ...base, own: true, live: false, season: fileName, axes: { style, stats: style, parts: [] }, players,
       leagues: [...leagues.keys()].map((id) => ({ id, name: id, strength: 0 })),
       clubs: [...teams.entries()].map(([k, id]) => ({ id, name: k.slice(k.indexOf('|') + 1), city: '', league: leagueOf.get(id)!, strength: 0, colours: [] })),
       sources: [],

@@ -9,7 +9,7 @@ interface Saved { edits: Record<string, Edit>; made: Made[] }
 
 interface Store {
   pool: Pool
-  open: Dataset
+  live: Dataset | null
   warnings: string[]
   made: Made[]
   team: (id: number) => Team | null
@@ -19,7 +19,8 @@ interface Store {
   reset: (team: number) => void
   create: (name: string, league: string) => number
   loadFile: (text: string, name: string) => string[]
-  useOpenData: () => void
+  closeFile: () => void
+  show: (which: 'live' | 'archive') => void
 }
 
 const Context = createContext<Store | null>(null)
@@ -40,19 +41,25 @@ const write = (key: string, value: unknown) => {
   }
 }
 const EMPTY: Saved = { edits: {}, made: [] }
+const load = (name: string): Promise<Dataset> =>
+  fetch(`${import.meta.env.BASE_URL}data/${name}.json`)
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+    .then((d: Dataset) => ({ ...d, own: false }))
 
 export function StoreProvider({ children }: { children: ReactNode }) {
+  const [live, setLive] = useState<Dataset | null>(null)
   const [open, setOpen] = useState<Dataset | null>(null)
   const [failed, setFailed] = useState(false)
   const [own, setOwn] = useState<{ data: Dataset; warnings: string[] } | null>(null)
   const [saved, setSaved] = useState<Saved>(EMPTY)
-  const slot = own ? `scouter:squads:${own.data.season}` : 'scouter:squads'
+  const slot = own ? `scouter:squads:${own.data.season}` : open?.live ? 'scouter:squads:live' : 'scouter:squads'
 
   useEffect(() => {
-    fetch(`${import.meta.env.BASE_URL}data/scouter.json`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((d: Dataset) => {
-        const data = { ...d, own: false }
+    // Current players when the site has them, otherwise the open 2017/18 season.
+    load('live')
+      .then((data) => { setLive(data); return data })
+      .catch(() => load('scouter'))
+      .then((data) => {
         setOpen(data)
         const file = read<{ name: string; text: string } | null>('scouter:file', null)
         if (file) {
@@ -82,7 +89,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const edit = (id: number, change: (e: Edit) => Edit) =>
       save((s) => ({ ...s, edits: { ...s.edits, [id]: change(s.edits[id] ?? { add: [], drop: [] }) } }))
     return {
-      pool, open, warnings: own?.warnings ?? [], made: saved.made,
+      pool, live, warnings: own?.warnings ?? [], made: saved.made,
       team: (id) => {
         const e = saved.edits[id] ?? { add: [], drop: [] }
         const extra = e.add.flatMap((p) => pool.player.get(p) ?? [])
@@ -116,12 +123,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         write('scouter:file', { name, text })
         return loaded.warnings
       },
-      useOpenData: () => {
+      closeFile: () => {
         setOwn(null)
         localStorage.removeItem('scouter:file')
       },
+      show: (which) => {
+        if (which === 'live' && live) setOpen(live)
+        else if (which === 'archive') void load('scouter').then(setOpen).catch(() => setFailed(true))
+      },
     }
-  }, [pool, open, own, saved, save])
+  }, [pool, open, live, own, saved, save])
 
   if (failed) return <p className="loading">The data did not load. Check your connection and reload the page.</p>
   if (!value) return <p className="loading" role="status">Loading players…</p>
